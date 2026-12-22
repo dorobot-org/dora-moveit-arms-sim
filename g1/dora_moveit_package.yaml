@@ -17,6 +17,11 @@ verified:
     date: 2026-12-08
     levels: "L0/L1/L2 PASS on tdpi/310B1 aarch64; all six L2 checks PASS; simulation only; P-02.2 application evidence is recorded separately"
     report: README.md#results
+  - core: {repo: https://github.com/dora-rs/dora-moveit, commit: 442ff01}
+    package_commit: 4bde35b
+    date: 2026-12-22
+    levels: "L0/L1/L2 PASS on Ubuntu 22.04.5 x86_64; all six L2 checks PASS; G1 dataflow regressions PASS (5 tests), including P-02.2 acceptance (5 goals, 2 refusals); simulation only"
+    report: README.md#results
 provides:
   arms: {g1: arms/g1.arm.yaml}
   adapters:
