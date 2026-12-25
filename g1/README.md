@@ -135,3 +135,13 @@ On 2026-12-08, G1 also reached L0/L1/L2 (all six L2 checks PASS) on `tdpi` / Asc
 openEuler 24.03-LTS, aarch64, using core `aaa8af1042008908ca342a4d3daf069e1e9f50fd` and Dora 1.1.0.
 The board's P-02.2 application result is archived separately in the acceptance pack; conformance levels alone
 do not establish its five-positive/two-negative result. Board execution uses MuJoCo and remains `sim`.
+
+On 2026-12-22, package `4bde35b` was re-verified on Ubuntu 22.04.5 LTS (x86_64) using
+Python 3.11.15, Dora 1.1.0, MuJoCo 4.2.0 and core `442ff01450cb46327ac443fc915ea18f465f3e00`,
+installed from a clean local checkout at that commit. L0 and fake-arm L1 passed; all six MuJoCo L2
+checks passed, including reach, stop, estop, release and shutdown. These remain simulation results.
+
+With `MUJOCO_HEADLESS=1 ARMS_TIME_SCALE=3`, `.venv/bin/pytest -m dora -k g1 -q` passed all five
+tests: L0/L1/L2 conformance, fake and MuJoCo named poses, P-02.2 acceptance with raw-evidence replay,
+and rejection of a fake adapter as simulation. Acceptance run `20261222T070251Z-57dcb0f3` recorded
+`complete: true`, `passed: true`, five successes and two rejections; no hardware validation is claimed.

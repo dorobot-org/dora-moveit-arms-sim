@@ -149,6 +149,26 @@ def validate_render_identity(flow_dir, description, model):
             "render_record_sha256": hashlib.sha256(record_path.read_bytes()).hexdigest()}
 
 
+def native_ik_evidence(case, target, before_seq):
+    """Both native replies must precede execution; separate input ports may deliver them in either order."""
+    position = case.get("requested_position")
+    if not (finite_vector(position, 3) and finite_vector(target, 7)):
+        return False
+    events = case.get("events", [])
+    requests = [e for e in events if e["port"] == "ik_request" and e["seq"] < before_seq
+                and finite_vector(e["payload"].get("position"), 3)
+                and np.allclose(e["payload"]["position"], position, atol=1e-9, rtol=0)]
+    if not requests:
+        return False
+    request_seq = requests[-1]["seq"]
+    statuses = [e for e in events if e["port"] == "ik_status" and e["payload"].get("success") is True
+                and request_seq < e["seq"] < before_seq]
+    solutions = [e for e in events if e["port"] == "ik_solution"
+                 and finite_vector(e["payload"].get("joints"), 7) and request_seq < e["seq"] < before_seq]
+    return (bool(statuses and solutions)
+            and np.max(np.abs(np.asarray(solutions[-1]["payload"]["joints"]) - target)) <= JOINT_TOLERANCE)
+
+
 def case_passed(case):
     """Judge evidence, not a process exit code or an app's optimistic outcome label."""
     kind, rid = case.get("kind"), case.get("request_id")
@@ -196,16 +216,7 @@ def case_passed(case):
                 return False
             if not np.allclose(tcp, measured_state["tcp"], atol=1e-9, rtol=0):
                 return False
-            ik_requests = [e for e in events if e["port"] == "ik_request" and e["seq"] < accepted[0]["seq"]
-                           and finite_vector(e["payload"].get("position"), 3)
-                           and np.allclose(e["payload"]["position"], position, atol=1e-9, rtol=0)]
-            ik_statuses = [e for e in events if e["port"] == "ik_status" and e["payload"].get("success") is True
-                           and e["seq"] < accepted[0]["seq"]]
-            ik_solutions = [e for e in events if e["port"] == "ik_solution"
-                            and finite_vector(e["payload"].get("joints"), 7) and e["seq"] < accepted[0]["seq"]]
-            if not (ik_requests and ik_statuses and ik_solutions
-                    and ik_requests[-1]["seq"] < ik_statuses[-1]["seq"] < ik_solutions[-1]["seq"]
-                    and np.max(np.abs(np.asarray(ik_solutions[-1]["payload"]["joints"]) - target)) <= JOINT_TOLERANCE):
+            if not native_ik_evidence(case, target, accepted[0]["seq"]):
                 return False
         return True
     if case.get("outcome") != "REJECTED":
@@ -423,6 +434,9 @@ def positive_goal(group, evidence, chain, model, objects, name, index):
         if solution is None:
             raise RuntimeError(f"preconfirmation IK failed for {name}")
         target = np.asarray(solution, dtype=float).tolist()
+        # compute_ik can return on ik_solution before the independent ik_status input arrives.
+        if not group._poll_until(lambda: native_ik_evidence(case, target, evidence.seq + 1), timeout=5.0):
+            raise RuntimeError(f"preconfirmation IK evidence incomplete for {name}")
     else:
         target = source_q
     if model.first_collision(np.asarray(target), objects) is not None:

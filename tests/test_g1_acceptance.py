@@ -401,3 +401,84 @@ def test_scope_is_bound_to_actual_rendered_adapter(adapter, tmp_path):
             checker(*args)
     else:
         assert checker(*args)["adapter"]["kind"] == "sim"
+
+
+@pytest.mark.parametrize("solution_first", [False, True])
+def test_pose_goal_accepts_either_ik_reply_order(solution_first):
+    case = pose_positive()
+    if solution_first:
+        case["events"][1], case["events"][2] = case["events"][2], case["events"][1]
+        case["events"][1]["seq"], case["events"][2]["seq"] = 2, 3
+    assert app().case_passed(case)
+
+
+@pytest.mark.parametrize("port", ["ik_status", "ik_solution"])
+@pytest.mark.parametrize("when", ["before_request", "after_accepted"])
+def test_pose_goal_rejects_ik_reply_outside_current_preconfirmation(port, when):
+    case = pose_positive()
+    reply = next(event for event in case["events"] if event["port"] == port)
+    case["events"].remove(reply)
+    insertion = 0 if when == "before_request" else next(
+        i + 1 for i, event in enumerate(case["events"]) if event["port"] == "accepted")
+    case["events"].insert(insertion, reply)
+    for seq, event in enumerate(case["events"], 1):
+        event["seq"] = seq
+    case["arrival"]["seq"] = next(
+        event["seq"] for event in case["events"] if event["port"] == "arm_joint_state")
+    assert not app().case_passed(case)
+
+
+def test_pose_goal_rejects_ik_solution_for_a_different_trajectory_target():
+    case = pose_positive()
+    solution = next(event for event in case["events"] if event["port"] == "ik_solution")
+    solution["payload"]["joints"][0] += 0.2
+    assert not app().case_passed(case)
+
+
+@pytest.mark.parametrize("status_arrives", [True, False])
+def test_pose_preconfirmation_waits_for_complete_native_ik_evidence(status_arrives):
+    from types import SimpleNamespace
+
+    module = app()
+    target = [0.1, 0.3, 0.0, 1.0, 0.0, 0.0, 0.0]
+    evidence = module.Evidence.__new__(module.Evidence)
+    evidence.cases, evidence.active, evidence.seq = [], None, 0
+    evidence.events_file = io.StringIO()
+
+    class PlanStarted(Exception):
+        pass
+
+    class Group:
+        plan_calls = 0
+        poll_timeouts = []
+        status_observed = False
+
+        def compute_fk(self, joints):
+            return reference_tcp(joints), None
+
+        def compute_ik(self, position):
+            # The SDK can return a solution before the independent status input arrives.
+            evidence.emit("ik_solution", {"joints": list(target)})
+            return list(target)
+
+        def _poll_until(self, condition, timeout):
+            self.poll_timeouts.append(timeout)
+            assert not condition(), "the solution alone must not complete IK preconfirmation"
+            if status_arrives:
+                evidence.emit("ik_status", {"success": True})
+                self.status_observed = True
+            return condition()
+
+        def plan(self, joints, timeout):
+            self.plan_calls += 1
+            assert self.status_observed, "planning began before native IK status was observed"
+            raise PlanStarted
+
+    group = Group()
+    chain = SimpleNamespace(named_poses={"outward": list(target)})
+    model = SimpleNamespace(first_collision=lambda joints, objects: None)
+    expected = PlanStarted if status_arrives else RuntimeError
+    with pytest.raises(expected):
+        module.positive_goal(group, evidence, chain, model, [], "outward", 3)
+    assert group.poll_timeouts and all(0 < timeout <= 5.0 for timeout in group.poll_timeouts)
+    assert group.plan_calls == int(status_arrives)
